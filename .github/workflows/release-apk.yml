@@ -52,10 +52,13 @@ jobs:
           echo "Building BudgetIt $TAG (versionName=$CLEAN_VER, versionCode=$VERSION_CODE)"
 
       - name: Decode release keystore
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         shell: bash
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > budgetit-release.jks
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > budgetit-release.jks
+          fi
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
