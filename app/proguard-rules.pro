@@ -1,0 +1,2 @@
+-keep class com.budgetit.app.data.backup.** { *; }
+-keep class com.budgetit.app.update.** { *; }

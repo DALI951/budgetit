@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer wallet ring / card -->
+    <path
+        android:fillColor="#18181D"
+        android:pathData="M28,36 C28,31.58 31.58,28 36,28 L72,28 C76.42,28 80,31.58 80,36 L80,72 C80,76.42 76.42,80 72,80 L36,80 C31.58,80 28,76.42 28,72 Z" />
+    <!-- Yellow accent wallet icon -->
+    <path
+        android:fillColor="#F4F06B"
+        android:pathData="M37,40 C37,37.79 38.79,36 41,36 L67,36 C69.21,36 71,37.79 71,40 L71,45 L60,45 C56.69,45 54,47.69 54,51 L54,57 C54,60.31 56.69,63 60,63 L71,63 L71,68 C71,70.21 69.21,72 67,72 L41,72 C38.79,72 37,70.21 37,68 Z" />
+    <path
+        android:fillColor="#22B066"
+        android:pathData="M60,49 L73,49 C74.66,49 76,50.34 76,52 L76,56 C76,57.66 74.66,59 73,59 L60,59 C58.34,59 57,57.66 57,56 L57,52 C57,50.34 58.34,49 60,49 Z" />
+    <path
+        android:fillColor="#09090B"
+        android:pathData="M62,54 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0" />
+</vector>

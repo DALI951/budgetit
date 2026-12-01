@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">BudgetIt</string>
+    <string name="widget_name">BudgetIt Summary</string>
+    <string name="widget_description">Track this month\'s income, expenses, and net balance from your home screen.</string>
+</resources>
