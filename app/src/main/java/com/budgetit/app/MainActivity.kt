@@ -2,6 +2,7 @@ package com.budgetit.app
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
@@ -10,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -48,6 +50,7 @@ import com.budgetit.app.ui.screens.TagsScreen
 import com.budgetit.app.ui.screens.TemplatesScreen
 import com.budgetit.app.ui.screens.TransactionsScreen
 import com.budgetit.app.ui.screens.UpdateAvailableDialog
+import com.budgetit.app.ui.screens.VerifyPinDialog
 import com.budgetit.app.ui.screens.WidgetsScreen
 import com.budgetit.app.ui.theme.BudgetColors
 import com.budgetit.app.ui.theme.BudgetItTheme
@@ -70,6 +73,8 @@ private enum class SubRoute {
 
 class MainActivity : FragmentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private var backgroundedAtMs: Long = 0L
+    private var suppressNextRelock: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,31 +84,109 @@ class MainActivity : FragmentActivity() {
             BudgetItTheme {
                 BudgetItRoot(
                     viewModel = viewModel,
-                    onRequestBiometric = { promptBiometricUnlock() },
-                    onShareUri = { uri, mime -> shareFileUri(uri, mime) },
-                    onInstallApk = { file -> installApkFile(file) }
+                    onRequestBiometric = { hasPin, title, subtitle, onFallbackToPin, onSuccess ->
+                        promptBiometricAuth(
+                            hasPin = hasPin,
+                            title = title,
+                            subtitle = subtitle,
+                            onFallbackToPin = onFallbackToPin,
+                            onSuccess = onSuccess
+                        )
+                    },
+                    onSuppressRelock = { suppressNextRelock = true },
+                    onShareUri = { uri, mime ->
+                        suppressNextRelock = true
+                        shareFileUri(uri, mime)
+                    },
+                    onInstallApk = { file ->
+                        suppressNextRelock = true
+                        installApkFile(file)
+                    }
                 )
             }
         }
     }
 
-    private fun promptBiometricUnlock() {
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            backgroundedAtMs = System.currentTimeMillis()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (suppressNextRelock) {
+            suppressNextRelock = false
+            backgroundedAtMs = 0L
+            return
+        }
+        if (backgroundedAtMs > 0L) {
+            val elapsedSec = (System.currentTimeMillis() - backgroundedAtMs) / 1000L
+            val delaySec = viewModel.uiState.value.prefs.autoLockDelaySeconds
+            if (elapsedSec >= delaySec) {
+                viewModel.lockApp()
+            }
+            backgroundedAtMs = 0L
+        }
+    }
+
+    private fun promptBiometricAuth(
+        hasPin: Boolean,
+        title: String = "Unlock BudgetIt",
+        subtitle: String = "Use your fingerprint or face to continue",
+        onFallbackToPin: (() -> Unit)? = null,
+        onSuccess: () -> Unit
+    ) {
         val executor = ContextCompat.getMainExecutor(this)
         val prompt = BiometricPrompt(
             this,
             executor,
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    viewModel.unlockApp()
+                    onSuccess()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
+                        onFallbackToPin?.invoke()
+                    } else if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                        errorCode != BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        Toast.makeText(this@MainActivity, errString, Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock BudgetIt")
-            .setSubtitle("Verify your identity to access your finances")
-            .setNegativeButtonText("Use PIN")
-            .build()
-        runCatching { prompt.authenticate(info) }
+
+        // Include BIOMETRIC_WEAK so Face Recognition (Class 2 on Samsung/Android) works alongside Fingerprint (Class 3)
+        val builder = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setConfirmationRequired(false)
+
+        if (!hasPin && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+        } else {
+            builder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK
+            )
+            builder.setNegativeButtonText(if (hasPin) "Use PIN" else "Cancel")
+        }
+
+        runCatching { prompt.authenticate(builder.build()) }
+            .onFailure {
+                if (hasPin && onFallbackToPin != null) {
+                    onFallbackToPin()
+                } else {
+                    Toast.makeText(this, "Biometric unlock unavailable on this device", Toast.LENGTH_SHORT).show()
+                }
+            }
     }
 
     private fun shareFileUri(uri: Uri, mimeType: String) {
@@ -137,7 +220,14 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun BudgetItRoot(
     viewModel: MainViewModel,
-    onRequestBiometric: () -> Unit,
+    onRequestBiometric: (
+        hasPin: Boolean,
+        title: String,
+        subtitle: String,
+        onFallbackToPin: (() -> Unit)?,
+        onSuccess: () -> Unit
+    ) -> Unit,
+    onSuppressRelock: () -> Unit,
     onShareUri: (Uri, String) -> Unit,
     onInstallApk: (File) -> Unit
 ) {
@@ -185,19 +275,55 @@ private fun BudgetItRoot(
         }
     }
 
-    // App Lock Gate
-    val lockActive = state.prefs.appLockEnabled && state.prefs.pinHash.isNotBlank() && !isUnlocked
+    // App Lock Gate (supports Fingerprint/Face only, PIN only, or Both!)
+    val hasPin = state.prefs.pinHash.isNotBlank()
+    val lockActive = state.prefs.appLockEnabled && (state.prefs.biometricEnabled || hasPin) && !isUnlocked
     if (lockActive) {
-        LaunchedEffect(state.prefs.biometricEnabled) {
-            if (state.prefs.biometricEnabled) onRequestBiometric()
+        LaunchedEffect(lockActive, state.prefs.biometricEnabled) {
+            if (state.prefs.biometricEnabled) {
+                onRequestBiometric(hasPin, "Unlock BudgetIt", "Use your fingerprint or face to continue", null) {
+                    viewModel.unlockApp()
+                }
+            }
         }
         AppLockGateScreen(
             expectedPinHash = state.prefs.pinHash,
             biometricEnabled = state.prefs.biometricEnabled,
-            onRequestBiometric = onRequestBiometric,
+            onRequestBiometric = {
+                onRequestBiometric(hasPin, "Unlock BudgetIt", "Use your fingerprint or face to continue", null) {
+                    viewModel.unlockApp()
+                }
+            },
             onUnlocked = { viewModel.unlockApp() }
         )
         return
+    }
+
+    var showRevealPinDialog by remember { mutableStateOf(false) }
+
+    fun requestRevealBalances() {
+        val bioAuth = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+        val canBio = BiometricManager.from(context).canAuthenticate(bioAuth) == BiometricManager.BIOMETRIC_SUCCESS
+        val canDeviceCred = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            BiometricManager.from(context).canAuthenticate(bioAuth or BiometricManager.Authenticators.DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS
+
+        when {
+            canBio || (!hasPin && canDeviceCred) -> {
+                onRequestBiometric(
+                    hasPin,
+                    "Show Hidden Balances",
+                    "Verify your fingerprint, face, or passcode to reveal numbers",
+                    if (hasPin) { { showRevealPinDialog = true } } else null
+                ) {
+                    viewModel.setHideBalances(false)
+                }
+            }
+            hasPin -> showRevealPinDialog = true
+            else -> {
+                viewModel.showToast("Set up Fingerprint/Face or a PIN in App Lock to protect balances")
+                viewModel.setHideBalances(false)
+            }
+        }
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -306,11 +432,15 @@ private fun BudgetItRoot(
                     onBack = { subRoute = SubRoute.NONE },
                     onChangeCurrency = { viewModel.updateProfileCurrency(it) },
                     onSetWeekStartsMonday = { viewModel.setWeekStartsMonday(it) },
-                    onSetHideBalances = { viewModel.setHideBalances(it) },
+                    onSetHideBalances = { wantHide ->
+                        if (wantHide) viewModel.setHideBalances(true) else requestRevealBalances()
+                    },
                     onExportJsonBackup = {
+                        onSuppressRelock()
                         exportBackupLauncher.launch("BudgetIt_backup_${System.currentTimeMillis()}.json")
                     },
                     onImportJsonBackup = {
+                        onSuppressRelock()
                         importBackupLauncher.launch(arrayOf("application/json", "*/*"))
                     },
                     onExportPdf = {
@@ -335,8 +465,32 @@ private fun BudgetItRoot(
                 SubRoute.APP_LOCK -> AppLockSettingsScreen(
                     state = state,
                     onBack = { subRoute = SubRoute.NONE },
-                    onSetAppLock = { en, pin, bio -> viewModel.setAppLock(en, pin, bio) },
-                    onSetBiometric = { viewModel.setBiometricEnabled(it) }
+                    onVerifyAndEnableBiometric = {
+                        onRequestBiometric(
+                            state.prefs.pinHash.isNotBlank(),
+                            "Enable Fingerprint & Face Lock",
+                            "Verify your fingerprint or face to enable",
+                            null
+                        ) {
+                            viewModel.setBiometricEnabled(true)
+                            viewModel.unlockApp()
+                            viewModel.showToast("Fingerprint & Face lock enabled")
+                        }
+                    },
+                    onDisableBiometric = {
+                        viewModel.setBiometricEnabled(false)
+                        viewModel.showToast("Fingerprint & Face lock disabled")
+                    },
+                    onSetPin = { pin ->
+                        viewModel.setAppLock(enabled = true, pin = pin, biometric = null)
+                        viewModel.unlockApp()
+                        viewModel.showToast("4-digit PIN saved")
+                    },
+                    onClearPin = {
+                        viewModel.clearPinLock()
+                        viewModel.showToast("4-digit PIN removed")
+                    },
+                    onSetAutoLockDelay = { sec -> viewModel.setAutoLockDelaySeconds(sec) }
                 )
                 SubRoute.NONE -> Unit
             }
@@ -350,7 +504,10 @@ private fun BudgetItRoot(
                         txInitialSearch = true
                         selectedTab = 1
                     },
-                    onToggleHideBalances = { viewModel.setHideBalances(!state.prefs.hideBalances) },
+                    onToggleHideBalances = {
+                        if (state.prefs.hideBalances) requestRevealBalances()
+                        else viewModel.setHideBalances(true)
+                    },
                     onQuickAdd = { type, ts -> openAddTx(type, ts) },
                     onEditTransaction = { tx -> openAddTx(edit = tx) },
                     onOpenBudgets = { subRoute = SubRoute.BUDGETS },
@@ -418,6 +575,18 @@ private fun BudgetItRoot(
             onCreate = { name, cur, color -> viewModel.createProfile(name, cur, color) },
             onDelete = { viewModel.deleteProfile(it) },
             onDismiss = { showProfileSheet = false }
+        )
+    }
+
+    if (showRevealPinDialog && hasPin) {
+        VerifyPinDialog(
+            expectedPinHash = state.prefs.pinHash,
+            title = "Show Hidden Balances",
+            onVerified = {
+                showRevealPinDialog = false
+                viewModel.setHideBalances(false)
+            },
+            onDismiss = { showRevealPinDialog = false }
         )
     }
 

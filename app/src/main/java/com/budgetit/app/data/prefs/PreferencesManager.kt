@@ -23,6 +23,7 @@ data class AppPrefsState(
     val appLockEnabled: Boolean = false,
     val pinHash: String = "",
     val biometricEnabled: Boolean = false,
+    val autoLockDelaySeconds: Int = 0,
     val remindersEnabled: Boolean = false,
     val reminderHour: Int = 20,
     val reminderMinute: Int = 0,
@@ -40,6 +41,7 @@ class PreferencesManager(private val context: Context) {
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val PIN_HASH = stringPreferencesKey("pin_hash")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
+        val AUTO_LOCK_DELAY = intPreferencesKey("auto_lock_delay")
         val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
         val REMINDER_HOUR = intPreferencesKey("reminder_hour")
         val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
@@ -70,6 +72,7 @@ class PreferencesManager(private val context: Context) {
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
             pinHash = prefs[Keys.PIN_HASH] ?: "",
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+            autoLockDelaySeconds = prefs[Keys.AUTO_LOCK_DELAY] ?: 0,
             remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: false,
             reminderHour = prefs[Keys.REMINDER_HOUR] ?: 20,
             reminderMinute = prefs[Keys.REMINDER_MINUTE] ?: 0,
@@ -104,7 +107,25 @@ class PreferencesManager(private val context: Context) {
     }
 
     suspend fun setBiometricEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled }
+        context.dataStore.edit {
+            it[Keys.BIOMETRIC_ENABLED] = enabled
+            if (enabled) {
+                it[Keys.APP_LOCK_ENABLED] = true
+            }
+        }
+    }
+
+    suspend fun clearPin() {
+        context.dataStore.edit {
+            it[Keys.PIN_HASH] = ""
+            if (it[Keys.BIOMETRIC_ENABLED] != true) {
+                it[Keys.APP_LOCK_ENABLED] = false
+            }
+        }
+    }
+
+    suspend fun setAutoLockDelaySeconds(seconds: Int) {
+        context.dataStore.edit { it[Keys.AUTO_LOCK_DELAY] = seconds }
     }
 
     suspend fun setReminders(enabled: Boolean, hour: Int, minute: Int) {

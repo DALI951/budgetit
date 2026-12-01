@@ -215,9 +215,13 @@ fun PreferencesScreen(
                     SettingsRow(
                         icon = Icons.Rounded.Lock,
                         title = "App Lock",
-                        subtitle = if (state.prefs.appLockEnabled) {
-                            if (state.prefs.biometricEnabled) "PIN + Biometrics" else "PIN enabled"
-                        } else "Off",
+                        subtitle = when {
+                            !state.prefs.appLockEnabled -> "Off"
+                            state.prefs.biometricEnabled && state.prefs.pinHash.isNotBlank() -> "Fingerprint / Face + PIN"
+                            state.prefs.biometricEnabled -> "Fingerprint / Face"
+                            state.prefs.pinHash.isNotBlank() -> "4-Digit PIN"
+                            else -> "Off"
+                        },
                         onClick = onOpenAppLock
                     )
                     HorizontalDivider(color = BudgetColors.Divider, modifier = Modifier.padding(horizontal = 16.dp))

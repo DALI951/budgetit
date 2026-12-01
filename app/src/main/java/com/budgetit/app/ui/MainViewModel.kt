@@ -148,6 +148,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isUnlocked.value = true
     }
 
+    fun lockApp() {
+        val prefs = uiState.value.prefs
+        val hasLockMethod = prefs.appLockEnabled && (prefs.biometricEnabled || prefs.pinHash.isNotBlank())
+        if (hasLockMethod) {
+            _isUnlocked.value = false
+        }
+    }
+
     fun clearToast() {
         _toastMessage.value = null
     }
@@ -356,6 +364,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBiometricEnabled(enabled: Boolean) = viewModelScope.launch {
         repo.prefs.setBiometricEnabled(enabled)
+        if (!enabled && uiState.value.prefs.pinHash.isBlank()) {
+            repo.prefs.setAppLock(false, null, false)
+            _isUnlocked.value = true
+        }
+    }
+
+    fun clearPinLock() = viewModelScope.launch {
+        repo.prefs.clearPin()
+    }
+
+    fun setAutoLockDelaySeconds(seconds: Int) = viewModelScope.launch {
+        repo.prefs.setAutoLockDelaySeconds(seconds)
     }
 
     fun setReminders(enabled: Boolean, hour: Int, minute: Int) = viewModelScope.launch {

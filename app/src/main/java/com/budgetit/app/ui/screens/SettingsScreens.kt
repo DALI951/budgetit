@@ -3,10 +3,15 @@ package com.budgetit.app.ui.screens
 import android.app.TimePickerDialog
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.biometric.BiometricManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +26,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -40,6 +47,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -409,70 +418,216 @@ fun RemindersScreen(
 }
 
 // =========================================================================
-// APP LOCK SETTINGS SCREEN (UNLOCKED — PIN + BIOMETRICS!)
+// APP LOCK SETTINGS SCREEN (FINGERPRINT + FACE + 4-DIGIT PIN + AUTO-LOCK)
 // =========================================================================
 @Composable
 fun AppLockSettingsScreen(
     state: BudgetUiState,
     onBack: () -> Unit,
-    onSetAppLock: (Boolean, String?, Boolean?) -> Unit,
-    onSetBiometric: (Boolean) -> Unit
+    onVerifyAndEnableBiometric: () -> Unit,
+    onDisableBiometric: () -> Unit,
+    onSetPin: (String) -> Unit,
+    onClearPin: () -> Unit,
+    onSetAutoLockDelay: (Int) -> Unit
 ) {
+    val context = LocalContext.current
     var showPinSetup by remember { mutableStateOf(false) }
+
+    val biometricAuthenticators =
+        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK
+    val bioStatus = remember(context) {
+        BiometricManager.from(context).canAuthenticate(biometricAuthenticators)
+    }
+    val biometricReady = bioStatus == BiometricManager.BIOMETRIC_SUCCESS
+    val biometricNeedsEnroll = bioStatus == BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED
+
+    val hasPin = state.prefs.pinHash.isNotBlank()
+    val hasAnyLock = state.prefs.appLockEnabled && (state.prefs.biometricEnabled || hasPin)
 
     Column(modifier = Modifier.fillMaxSize().background(BudgetColors.Background)) {
         SubScreenTopBar(title = "App Lock", onBack = onBack)
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            BudgetCard(modifier = Modifier.fillMaxWidth()) {
-                Column {
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Biometric status card
+            item {
+                BudgetCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Passcode Lock", color = BudgetColors.TextPrimary, fontWeight = FontWeight.Bold)
-                            Text("Require a 4-digit PIN when opening BudgetIt", color = BudgetColors.TextSecondary, fontSize = 12.sp)
-                        }
-                        Switch(
-                            checked = state.prefs.appLockEnabled,
-                            onCheckedChange = { wantEnable ->
-                                if (wantEnable) {
-                                    showPinSetup = true
-                                } else {
-                                    onSetAppLock(false, null, false)
-                                }
-                            },
-                            colors = SwitchDefaults.colors(checkedThumbColor = BudgetColors.OnAccentYellow, checkedTrackColor = BudgetColors.AccentYellow)
-                        )
-                    }
-                    if (state.prefs.appLockEnabled) {
-                        HorizontalDivider(color = BudgetColors.Divider)
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showPinSetup = true }
-                                .padding(16.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(if (biometricReady) BudgetColors.IncomeGreenBg else BudgetColors.AccentYellowMuted),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text("Change 4-Digit PIN", color = BudgetColors.TextPrimary, fontWeight = FontWeight.Medium)
-                            Text("Update", color = BudgetColors.AccentYellow, fontWeight = FontWeight.Bold)
+                            Icon(
+                                imageVector = Icons.Rounded.Fingerprint,
+                                contentDescription = null,
+                                tint = if (biometricReady) BudgetColors.IncomeGreen else BudgetColors.AccentYellow,
+                                modifier = Modifier.size(24.dp)
+                            )
                         }
-                        HorizontalDivider(color = BudgetColors.Divider)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    biometricReady -> "Fingerprint & Face Ready"
+                                    biometricNeedsEnroll -> "No Biometrics Enrolled"
+                                    else -> "Biometrics Unavailable"
+                                },
+                                color = BudgetColors.TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                            Text(
+                                text = when {
+                                    biometricReady -> "Your device supports Fingerprint & Face unlock"
+                                    biometricNeedsEnroll -> "Enroll a fingerprint or face in Android Settings first"
+                                    else -> "Use a 4-digit PIN to lock BudgetIt"
+                                },
+                                color = BudgetColors.TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        if (biometricNeedsEnroll) {
+                            TextButton(onClick = {
+                                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    Intent(Settings.ACTION_BIOMETRIC_ENROLL).apply {
+                                        putExtra(Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED, biometricAuthenticators)
+                                    }
+                                } else {
+                                    Intent(Settings.ACTION_SECURITY_SETTINGS)
+                                }
+                                runCatching { context.startActivity(intent) }
+                            }) {
+                                Text("Setup", color = BudgetColors.AccentYellow, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Fingerprint / Face & PIN toggles
+            item {
+                BudgetCard(modifier = Modifier.fillMaxWidth()) {
+                    Column {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(16.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Fingerprint / Face Unlock", color = BudgetColors.TextPrimary, fontWeight = FontWeight.Bold)
-                                Text("Use device biometrics to unlock faster", color = BudgetColors.TextSecondary, fontSize = 12.sp)
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Face, null, tint = BudgetColors.AccentYellow, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text("Fingerprint & Face Lock", color = BudgetColors.TextPrimary, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Unlock BudgetIt with fingerprint or face recognition",
+                                        color = BudgetColors.TextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
+                            Spacer(Modifier.width(8.dp))
                             Switch(
                                 checked = state.prefs.biometricEnabled,
-                                onCheckedChange = onSetBiometric,
-                                colors = SwitchDefaults.colors(checkedThumbColor = BudgetColors.OnAccentYellow, checkedTrackColor = BudgetColors.AccentYellow)
+                                enabled = biometricReady || state.prefs.biometricEnabled,
+                                onCheckedChange = { enable ->
+                                    if (enable) onVerifyAndEnableBiometric() else onDisableBiometric()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BudgetColors.OnAccentYellow,
+                                    checkedTrackColor = BudgetColors.AccentYellow
+                                )
                             )
+                        }
+
+                        HorizontalDivider(color = BudgetColors.Divider)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.Lock, null, tint = BudgetColors.TextSecondary, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text("4-Digit PIN Lock", color = BudgetColors.TextPrimary, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Use a 4-digit passcode (works as fallback with biometrics)",
+                                        color = BudgetColors.TextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = hasPin && state.prefs.appLockEnabled,
+                                onCheckedChange = { wantPin ->
+                                    if (wantPin) showPinSetup = true else onClearPin()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BudgetColors.OnAccentYellow,
+                                    checkedTrackColor = BudgetColors.AccentYellow
+                                )
+                            )
+                        }
+
+                        if (hasPin) {
+                            HorizontalDivider(color = BudgetColors.Divider)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showPinSetup = true }
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Change 4-Digit PIN", color = BudgetColors.TextPrimary, fontWeight = FontWeight.Medium)
+                                Text("Update", color = BudgetColors.AccentYellow, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Auto-Lock Delay selector
+            if (hasAnyLock) {
+                item {
+                    BudgetCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Auto-Lock When Leaving App", color = BudgetColors.TextPrimary, fontWeight = FontWeight.Bold)
+                            Text("Lock BudgetIt automatically when you switch apps", color = BudgetColors.TextSecondary, fontSize = 12.sp)
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    0 to "Immediately",
+                                    60 to "After 1 min",
+                                    300 to "After 5 min"
+                                ).forEach { (sec, label) ->
+                                    FilterChip(
+                                        selected = state.prefs.autoLockDelaySeconds == sec,
+                                        onClick = { onSetAutoLockDelay(sec) },
+                                        label = { Text(label) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = BudgetColors.AccentYellowMuted,
+                                            selectedLabelColor = BudgetColors.AccentYellow
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -499,7 +654,7 @@ fun AppLockSettingsScreen(
                 TextButton(
                     enabled = entered.length == 4,
                     onClick = {
-                        onSetAppLock(true, entered, null)
+                        onSetPin(entered)
                         showPinSetup = false
                     }
                 ) { Text("Save PIN", color = BudgetColors.AccentYellow, fontWeight = FontWeight.Bold) }
@@ -510,7 +665,7 @@ fun AppLockSettingsScreen(
 }
 
 // =========================================================================
-// APP LOCK GATE SCREEN
+// APP LOCK GATE SCREEN (SUPPORTS BIOMETRIC-ONLY OR BIOMETRIC + PIN)
 // =========================================================================
 @Composable
 fun AppLockGateScreen(
@@ -519,6 +674,7 @@ fun AppLockGateScreen(
     onRequestBiometric: () -> Unit,
     onUnlocked: () -> Unit
 ) {
+    val hasPin = expectedPinHash.isNotBlank()
     var entered by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
 
@@ -530,58 +686,159 @@ fun AppLockGateScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(BudgetColors.AccentYellowMuted),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Rounded.Lock, null, tint = BudgetColors.AccentYellow, modifier = Modifier.size(30.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(BudgetColors.AccentYellowMuted)
+                    .clickable(enabled = biometricEnabled) { onRequestBiometric() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (biometricEnabled) Icons.Rounded.Fingerprint else Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = BudgetColors.AccentYellow,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+            if (biometricEnabled) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(BudgetColors.AccentYellowMuted)
+                        .clickable { onRequestBiometric() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Face,
+                        contentDescription = null,
+                        tint = BudgetColors.AccentYellow,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
         }
-        Spacer(Modifier.height(16.dp))
-        Text("BudgetIt Locked", color = BudgetColors.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+
+        Spacer(Modifier.height(18.dp))
+        Text("BudgetIt Locked", color = BudgetColors.TextPrimary, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (error) "Incorrect PIN, try again" else "Enter your 4-digit PIN",
+            text = when {
+                error -> "Incorrect PIN, try again"
+                biometricEnabled && hasPin -> "Use Fingerprint, Face, or your 4-digit PIN"
+                biometricEnabled -> "Verify with Fingerprint or Face to unlock"
+                else -> "Enter your 4-digit PIN"
+            },
             color = if (error) BudgetColors.ExpenseRed else BudgetColors.TextSecondary,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(24.dp))
-        PinDotsRow(count = entered.length)
-        Spacer(Modifier.height(28.dp))
-        PinNumericPad(
-            onDigit = { d ->
-                error = false
-                if (entered.length < 4) {
-                    entered += d
-                    if (entered.length == 4) {
-                        if (PreferencesManager.hashPin(entered) == expectedPinHash) {
-                            onUnlocked()
-                        } else {
-                            error = true
-                            entered = ""
+
+        if (hasPin) {
+            Spacer(Modifier.height(24.dp))
+            PinDotsRow(count = entered.length)
+            Spacer(Modifier.height(26.dp))
+            PinNumericPad(
+                onDigit = { d ->
+                    error = false
+                    if (entered.length < 4) {
+                        entered += d
+                        if (entered.length == 4) {
+                            if (PreferencesManager.hashPin(entered) == expectedPinHash) {
+                                onUnlocked()
+                            } else {
+                                error = true
+                                entered = ""
+                            }
                         }
                     }
-                }
-            },
-            onBackspace = { if (entered.isNotEmpty()) entered = entered.dropLast(1) },
-            leftExtra = if (biometricEnabled) {
-                {
-                    Box(
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(CircleShape)
-                            .background(BudgetColors.AccentYellowMuted)
-                            .clickable(onClick = onRequestBiometric),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Fingerprint, "Biometric unlock", tint = BudgetColors.AccentYellow, modifier = Modifier.size(30.dp))
+                },
+                onBackspace = { if (entered.isNotEmpty()) entered = entered.dropLast(1) },
+                leftExtra = if (biometricEnabled) {
+                    {
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(CircleShape)
+                                .background(BudgetColors.AccentYellowMuted)
+                                .clickable(onClick = onRequestBiometric),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Fingerprint, "Fingerprint or Face unlock", tint = BudgetColors.AccentYellow, modifier = Modifier.size(30.dp))
+                        }
                     }
-                }
-            } else null
-        )
+                } else null
+            )
+        } else if (biometricEnabled) {
+            Spacer(Modifier.height(32.dp))
+            Button(
+                onClick = onRequestBiometric,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BudgetColors.AccentYellow,
+                    contentColor = BudgetColors.OnAccentYellow
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(0.78f).height(54.dp)
+            ) {
+                Icon(Icons.Rounded.Fingerprint, null, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Unlock with Fingerprint / Face", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
+        }
     }
+}
+
+@Composable
+fun VerifyPinDialog(
+    expectedPinHash: String,
+    title: String = "Enter 4-Digit PIN",
+    onVerified: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var entered by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BudgetColors.SurfaceCard,
+        title = { Text(title, color = BudgetColors.TextPrimary, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = if (error) "Incorrect PIN, try again" else "Verify your PIN to reveal numbers",
+                    color = if (error) BudgetColors.ExpenseRed else BudgetColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+                PinDotsRow(count = entered.length)
+                PinNumericPad(
+                    onDigit = { d ->
+                        error = false
+                        if (entered.length < 4) {
+                            entered += d
+                            if (entered.length == 4) {
+                                if (PreferencesManager.hashPin(entered) == expectedPinHash) {
+                                    onVerified()
+                                } else {
+                                    error = true
+                                    entered = ""
+                                }
+                            }
+                        }
+                    },
+                    onBackspace = { if (entered.isNotEmpty()) entered = entered.dropLast(1) }
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = BudgetColors.TextSecondary) }
+        }
+    )
 }
 
 @Composable
