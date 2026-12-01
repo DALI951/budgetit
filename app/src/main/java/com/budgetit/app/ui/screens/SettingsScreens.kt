@@ -915,24 +915,31 @@ private fun PinNumericPad(
 }
 
 // =========================================================================
-// IN-APP UPDATE DIALOG (GitHub Releases Auto-Updater)
+// IN-APP UPDATE DIALOG (Auto-Downloaded, Clean New Features, Ready to Install)
 // =========================================================================
 @Composable
 fun UpdateAvailableDialog(
     updateState: UpdateUiState,
-    onDownloadAndInstall: () -> Unit,
-    onDismiss: (skip: Boolean) -> Unit
+    onInstallNow: () -> Unit,
+    onDismiss: () -> Unit
 ) {
     val info = updateState.availableUpdate ?: return
+    val isReady = updateState.downloadedApk != null && !updateState.downloading
+
     AlertDialog(
-        onDismissRequest = { if (!updateState.downloading) onDismiss(false) },
+        onDismissRequest = { if (!updateState.downloading) onDismiss() },
         containerColor = BudgetColors.SurfaceCard,
         icon = {
-            Icon(Icons.Rounded.CloudDownload, null, tint = BudgetColors.AccentYellow, modifier = Modifier.size(32.dp))
+            Icon(
+                imageVector = if (isReady) Icons.Rounded.SystemUpdate else Icons.Rounded.CloudDownload,
+                contentDescription = null,
+                tint = BudgetColors.AccentYellow,
+                modifier = Modifier.size(32.dp)
+            )
         },
         title = {
             Text(
-                text = "Update Available (${info.versionTag})",
+                text = if (isReady) "Update Ready (${info.versionTag})" else "Update Available (${info.versionTag})",
                 color = BudgetColors.TextPrimary,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
@@ -941,16 +948,19 @@ fun UpdateAvailableDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Current: v${BuildConfig.VERSION_NAME} → Latest: ${info.versionTag}",
+                    text = "New Features",
                     color = BudgetColors.AccentYellow,
                     fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = info.changelog.take(500),
-                    color = BudgetColors.TextSecondary,
-                    fontSize = 13.sp
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    info.newFeatures.forEach { feature ->
+                        Row(verticalAlignment = Alignment.Top) {
+                            Text("•  ", color = BudgetColors.AccentYellow, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(feature, color = BudgetColors.TextPrimary, fontSize = 13.sp)
+                        }
+                    }
+                }
                 if (updateState.downloading) {
                     Spacer(Modifier.height(4.dp))
                     LinearProgressIndicator(
@@ -960,9 +970,16 @@ fun UpdateAvailableDialog(
                         trackColor = BudgetColors.SurfaceCardElevated
                     )
                     Text(
-                        "Downloading APK... ${(updateState.downloadProgress * 100).toInt()}%",
+                        "Downloading update... ${(updateState.downloadProgress * 100).toInt()}%",
                         color = BudgetColors.TextSecondary,
                         fontSize = 12.sp
+                    )
+                } else if (isReady) {
+                    Text(
+                        "Downloaded and ready — tap Install Now to update.",
+                        color = BudgetColors.IncomeGreen,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
             }
@@ -970,21 +987,27 @@ fun UpdateAvailableDialog(
         confirmButton = {
             Button(
                 enabled = !updateState.downloading,
-                onClick = onDownloadAndInstall,
+                onClick = onInstallNow,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = BudgetColors.AccentYellow,
                     contentColor = BudgetColors.OnAccentYellow
                 ),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Text(if (updateState.downloading) "Downloading..." else "Update Now", fontWeight = FontWeight.Bold)
+                Text(
+                    text = when {
+                        updateState.downloading -> "Downloading..."
+                        isReady -> "Install Now"
+                        else -> "Download & Install"
+                    },
+                    fontWeight = FontWeight.Bold
+                )
             }
         },
         dismissButton = {
             if (!updateState.downloading) {
-                Row {
-                    TextButton(onClick = { onDismiss(true) }) { Text("Skip", color = BudgetColors.TextMuted) }
-                    TextButton(onClick = { onDismiss(false) }) { Text("Later", color = BudgetColors.TextSecondary) }
+                TextButton(onClick = onDismiss) {
+                    Text("Later", color = BudgetColors.TextSecondary)
                 }
             }
         }

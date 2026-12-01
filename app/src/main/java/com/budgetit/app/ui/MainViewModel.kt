@@ -434,23 +434,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         res.onSuccess(onUriReady).onFailure { showToast("CSV export failed: ${it.message}") }
     }
 
-    // --- In-App GitHub Releases Updater ---
+    // --- In-App GitHub Releases Auto-Updater ---
     fun checkForUpdates(silent: Boolean = false) = viewModelScope.launch {
         if (!silent) {
             _updateState.update { it.copy(checking = true, statusMessage = null) }
         }
         when (val result = updateManager.checkForUpdates()) {
             is UpdateCheckResult.UpdateAvailable -> {
-                val skipped = uiState.value.prefs.skippedUpdateVersion
-                if (silent && skipped == result.info.versionTag) {
-                    _updateState.update { it.copy(checking = false) }
-                } else {
+                val info = result.info
+                val cached = updateManager.getCachedApkIfValid(info)
+                if (cached != null) {
+                    // Already downloaded earlier — show modal directly ready to Install Now!
                     _updateState.update {
                         it.copy(
                             checking = false,
-                            availableUpdate = result.info,
-                            statusMessage = "Update ${result.info.versionTag} is available"
+                            availableUpdate = info,
+                            downloading = false,
+                            downloadProgress = 1f,
+                            downloadedApk = cached,
+                            statusMessage = "Update ${info.versionTag} is ready to install"
                         )
+                    }
+                } else {
+                    // Auto-download immediately in background and show modal once ready (or while downloading if manual)
+                    _updateState.update {
+                        it.copy(
+                            checking = false,
+                            availableUpdate = if (silent) null else info,
+                            downloading = true,
+                            downloadProgress = 0f,
+                            downloadedApk = null,
+                            statusMessage = "Downloading ${info.versionTag}..."
+                        )
+                    }
+                    val dlRes = updateManager.downloadApk(info) { p ->
+                        _updateState.update { it.copy(downloadProgress = p) }
+                    }
+                    dlRes.onSuccess { file ->
+                        _updateState.update {
+                            it.copy(
+                                availableUpdate = info,
+                                downloading = false,
+                                downloadProgress = 1f,
+                                downloadedApk = file,
+                                statusMessage = "Update ${info.versionTag} is ready to install"
+                            )
+                        }
+                    }.onFailure { err ->
+                        _updateState.update {
+                            it.copy(
+                                availableUpdate = if (silent) null else info,
+                                downloading = false,
+                                statusMessage = if (silent) null else "Download failed: ${err.message}"
+                            )
+                        }
                     }
                 }
             }
@@ -459,6 +496,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         checking = false,
                         availableUpdate = null,
+                        downloading = false,
                         statusMessage = if (silent) null else "You're on the latest version (v${result.currentVersion})"
                     )
                 }
@@ -467,6 +505,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _updateState.update {
                     it.copy(
                         checking = false,
+                        downloading = false,
                         statusMessage = if (silent) null else "Update check failed: ${result.message}"
                     )
                 }
@@ -475,22 +514,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.prefs.setLastUpdateCheck(System.currentTimeMillis())
     }
 
-    fun dismissUpdateDialog(skipVersion: Boolean = false) = viewModelScope.launch {
-        val tag = _updateState.value.availableUpdate?.versionTag
-        if (skipVersion && tag != null) {
-            repo.prefs.setSkippedUpdateVersion(tag)
-        }
-        _updateState.update { it.copy(availableUpdate = null, downloading = false, downloadProgress = 0f) }
+    fun dismissUpdateDialog() {
+        // Keep downloadedApk cached on disk so user never has to redownload!
+        _updateState.update { it.copy(availableUpdate = null) }
     }
 
-    fun downloadAndInstallUpdate(onApkReady: (File) -> Unit) = viewModelScope.launch {
-        val info = _updateState.value.availableUpdate ?: return@launch
+    fun installOrDownloadUpdate(onApkReady: (File) -> Unit) = viewModelScope.launch {
+        val st = _updateState.value
+        val info = st.availableUpdate ?: return@launch
+        val cached = st.downloadedApk?.takeIf { it.exists() } ?: updateManager.getCachedApkIfValid(info)
+        if (cached != null) {
+            onApkReady(cached)
+            return@launch
+        }
         _updateState.update { it.copy(downloading = true, downloadProgress = 0f, statusMessage = null) }
-        val res = updateManager.downloadApk(info.apkDownloadUrl) { p ->
+        val res = updateManager.downloadApk(info) { p ->
             _updateState.update { it.copy(downloadProgress = p) }
         }
         res.onSuccess { file ->
-            _updateState.update { it.copy(downloading = false, downloadedApk = file) }
+            _updateState.update { it.copy(downloading = false, downloadProgress = 1f, downloadedApk = file) }
             onApkReady(file)
         }.onFailure { err ->
             _updateState.update {

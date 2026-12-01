@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -128,6 +129,8 @@ class MainActivity : FragmentActivity() {
                 viewModel.lockApp()
             }
             backgroundedAtMs = 0L
+            // Check for new updates every time app is reopened!
+            viewModel.checkForUpdates(silent = true)
         }
     }
 
@@ -345,6 +348,18 @@ private fun BudgetItRoot(
         initialTxType = edit?.type ?: type
         initialTxTimestamp = ts
         showAddTxModal = true
+    }
+
+    // Handle Android system back gesture/button cleanly across modals, sub-screens, and tabs
+    BackHandler(enabled = showAddTxModal || subRoute != SubRoute.NONE || selectedTab != 0) {
+        when {
+            showAddTxModal -> {
+                showAddTxModal = false
+                editingTx = null
+            }
+            subRoute != SubRoute.NONE -> subRoute = SubRoute.NONE
+            selectedTab != 0 -> selectedTab = 0
+        }
     }
 
     Box(
@@ -593,10 +608,10 @@ private fun BudgetItRoot(
     if (updateState.availableUpdate != null) {
         UpdateAvailableDialog(
             updateState = updateState,
-            onDownloadAndInstall = {
-                viewModel.downloadAndInstallUpdate { apkFile -> onInstallApk(apkFile) }
+            onInstallNow = {
+                viewModel.installOrDownloadUpdate { apkFile -> onInstallApk(apkFile) }
             },
-            onDismiss = { skip -> viewModel.dismissUpdateDialog(skip) }
+            onDismiss = { viewModel.dismissUpdateDialog() }
         )
     }
 }

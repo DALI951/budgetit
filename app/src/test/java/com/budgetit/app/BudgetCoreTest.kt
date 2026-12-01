@@ -34,4 +34,18 @@ class BudgetCoreTest {
         assertEquals(0, UpdateManager.compareSemVer("v1.0.0", "1.0.0"))
         assertTrue(UpdateManager.compareSemVer("1.0.0", "v1.1.0") < 0)
     }
+
+    @Test
+    fun updateManager_extractsCleanNewFeaturesOnly() {
+        val raw = """
+            ## What's Changed
+            * Auto-download updates in background by @DALI951 in https://github.com/DALI951/budgetit/pull/1
+            * Fingerprint & Face Lock support
+            **Full Changelog**: https://github.com/DALI951/budgetit/compare/v1.0.2...v1.0.3
+        """.trimIndent()
+        val features = UpdateManager.extractNewFeatures(raw)
+        assertEquals(2, features.size)
+        assertEquals("Auto-download updates in background", features[0])
+        assertEquals("Fingerprint & Face Lock support", features[1])
+    }
 }
